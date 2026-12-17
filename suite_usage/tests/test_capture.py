@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 import frappe
 from frappe.tests import IntegrationTestCase
 
-from suite_usage.capture import _row, after_request
+from suite_usage.capture import _row, after_request, platform
 
 ME = "Administrator"
 BOOKING_PAGE = "/api/suite/calendar/booking-pages/maya-30"
@@ -63,3 +63,24 @@ class TestCapture(IntegrationTestCase):
         request = Request("POST", "/api/method/suite.calendar.api.get_calendar_events_with_shared")
         after_request(Response(), request)
         self.assertEqual(request.after_response.functions, [])
+
+    def test_mail_reloads_count_once_per_window(self) -> None:
+        frappe.local.form_dict = frappe._dict(
+            account=f"acct-{frappe.generate_hash(length=8)}", thread_id="t1"
+        )
+        opened = Request("POST", "/api/method/suite.mail.api.mail.open_conversation")
+        first, again = _row(Response(), opened), _row(Response(), opened)
+        self.assertEqual((first["app"], first["event"]), ("mail", "conversation_opened"))
+        self.assertNotIn("_once", first["properties"])
+        self.assertIsNone(again)
+
+        frappe.local.form_dict.thread_id = "t2"
+        self.assertIsNotNone(_row(Response(), opened))
+
+    def test_phones_are_told_apart_from_desktops(self) -> None:
+        iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"
+        android = (
+            "Mozilla/5.0 (Linux; Android 15; Pixel 10) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
+        )
+        mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15"
+        self.assertEqual([platform(iphone), platform(android), platform(mac)], ["phone", "phone", "desktop"])

@@ -1,23 +1,27 @@
-"""Write one Usage Event row for each Calendar request worth logging.
+"""Write one Usage Event row for each Calendar or Mail request worth logging.
 
 The row is written after the response has gone, in its own transaction, so logging never
 slows a request down and a failed write never fails one. Set `suite_usage_disabled` in the
 site config to stop logging; `suite_usage_keep_days` (default 180) bounds how long rows stay.
 """
 
+import hashlib
 from typing import Any
 
 import frappe
 from frappe.utils import add_days, now_datetime
 from suite.composition.http import ORIGINAL_PATH
 
-from suite_usage import calendar
+from suite_usage import calendar, mail
 
 KEEP_DAYS = 180
+ONCE_WINDOW = 30 * 60
+APPS = (("calendar", calendar.describe), ("mail", mail.describe))
+PHONE_MARKS = ("iPhone", "Android", "Mobi")
 
 
 def after_request(response: Any, request: Any) -> None:
-    """Queue a row for this request when it stands for something a person did in Calendar.
+    """Queue a row for this request when it stands for something a person did in Suite.
 
     Never raises: Frappe runs after_request hooks in a row, and a failure here would skip
     the hooks after this one."""
@@ -41,15 +45,18 @@ def _row(response: Any, request: Any) -> dict | None:
     user = session.user or "Guest"
     # Suite rewrites /api/suite/... to /api/v2/method/... before the request is handled.
     path = request.environ.get(ORIGINAL_PATH) or request.path
-    described = calendar.describe(request.method, path, frappe.local.form_dict or {}, user)
+    described = _describe(request.method, path, frappe.local.form_dict or {}, user)
     if not described:
         return None
 
-    event, properties = described
+    app, event, properties = described
+    once, window = properties.pop("_once", None), properties.pop("_window", ONCE_WINDOW)
     status = int(getattr(response, "status_code", 200) or 200)
     # Anyone can send a request without signing in: keep only booking actions that worked,
     # which Suite rate-limits per address, so strangers cannot fill the table.
     if user == "Guest" and (event not in calendar.GUEST_EVENTS or status >= 400):
+        return None
+    if once is not None and not first_time(user, event, once, window):
         return None
 
     # db_insert skips the timestamps and owner that insert() would fill in.
@@ -61,13 +68,37 @@ def _row(response: Any, request: Any) -> dict | None:
         "owner": user,
         "modified_by": user,
         "user": user,
-        "app": "calendar",
+        "app": app,
         "event": event,
-        "platform": calendar.platform(request.headers.get("User-Agent", "")),
+        "platform": platform(request.headers.get("User-Agent", "")),
         "ok": int(status < 400),
         "status_code": status,
         "properties": frappe.as_json(properties, indent=None),
     }
+
+
+def _describe(method: str, path: str, form: Any, user: str) -> tuple[str, str, dict] | None:
+    for app, describe in APPS:
+        if described := describe(method, path, form, user):
+            return app, *described
+    return None
+
+
+def first_time(user: str, event: str, key: str, window: int) -> bool:
+    """Whether this person has not done this, with this key, in the last `window` seconds.
+    Only a hash of the key reaches Redis, and it expires with the window."""
+
+    digest = hashlib.sha256(f"{user}\0{event}\0{key}".encode()).hexdigest()[:32]
+    slot = frappe.cache.make_key(f"suite_usage:{digest}")
+    # make_key prefixes the site; set_value has no set-if-absent, which this needs.
+    added = frappe.cache.set(slot, 1, ex=window, nx=True)  # nosemgrep: frappe-cache-breaks-multitenancy
+    return bool(added)
+
+
+def platform(user_agent: str) -> str:
+    """Answer phone for a phone browser or installed phone app, desktop for the rest."""
+
+    return "phone" if any(mark in user_agent for mark in PHONE_MARKS) else "desktop"
 
 
 def _write(row: dict) -> None:

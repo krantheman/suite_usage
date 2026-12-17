@@ -1,13 +1,14 @@
 # Suite Usage
 
-A temporary log of how people use Suite Calendar, kept outside the Suite repo so it can be
-removed by uninstalling it.
+A temporary log of how people use Suite Calendar and Mail, kept outside the Suite repo so it
+can be removed by uninstalling it.
 
-An `after_request` hook reads each Calendar API call and writes one **Usage Event** row:
-user, event, platform (desktop or phone), whether it worked, and a few counts and flags.
-It never stores titles, descriptions, locations, notes or guest addresses.
+An `after_request` hook reads each Calendar and Mail API call and writes one **Usage Event**
+row: user, app, event, platform (desktop or phone), whether it worked, and a few counts and
+flags. It never stores titles, subjects, bodies, notes, addresses, or the names of a
+person's own folders and rules.
 
-## Events
+## Calendar events
 
 | Event | Properties |
 | --- | --- |
@@ -26,8 +27,34 @@ It never stores titles, descriptions, locations, notes or guest addresses.
 | `booking_moved`, `booking_cancelled` (`by`) | |
 | `hr_calendar_loaded`, `leave_applied`, `leave_acted` (`action`) | |
 
+## Mail events
+
+Mail reloads lists, open conversations and searches after almost every action, so
+`mail_list_viewed` and `conversation_opened` count once per person per list or conversation
+in 30 minutes, and `mail_searched` once per person per search box in 5 minutes. Only a hash
+of the key reaches Redis, and it expires with the window.
+
+| Event | Properties |
+| --- | --- |
+| `mail_opened` (full page load) | `area` (mailbox, thread, all_inboxes, compose, settings, ...) |
+| `mail_list_viewed` | `folder` (a standard role, or `folder` for the person's own), `filter`, `tab`, `all_inboxes`, `more` |
+| `conversation_opened` | `folder`, `from_search` |
+| `mail_searched` | `where` (palette, mailbox), `all_accounts`, `filters` (names only) |
+| `mail_sent` | `kind` (new, reply, forward, draft), `recipients`, `external`, `cc`, `bcc`, `attachments`, `scheduled`, `undo_send`, `reminder` |
+| `mail_acted` | `action` (archive, trash, snooze, star, pin, unread, move, ...), `count`, `via` |
+| `action_undone`, `list_cleared` (`action`), `unsubscribed`, `reaction_sent` | |
+| `reply_reminder_set`, `reply_reminder_cancelled`, `scheduled_mail_changed` (`action`) | |
+| `senders_screened` | `verdict`, `count` |
+| `folder_created`, `folder_edited`, `folder_deleted`, `rule_created`, `rule_edited`, `rule_deleted`, `signature_set` | |
+| `import_export_started` | `kind`, `direction`, `format` |
+| `attachments_zipped`, `drive_files_attached` (`count`), `attachment_previewed` | |
+
+Marking mail read is not logged, since opening a conversation does it. Saving a draft is
+not logged either; sending one is.
+
 Server-side logging cannot see what never reaches the server: switching views inside the
-app, the Today button or date picker, abandoned forms and notification taps.
+app, the Today button or date picker, abandoned forms and drafts, reading time, and
+notification taps.
 
 ## Install and remove
 

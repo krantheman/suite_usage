@@ -3,7 +3,7 @@ name = "suite_usage"
 authors = [
     { name = "Frappe Technologies Pvt Ltd", email = "developers@frappe.io" },
 ]
-description = "Temporary log of how people use Suite Calendar, read from its API calls."
+description = "Temporary log of how people use Suite Calendar and Mail, read from their API calls."
 readme = "README.md"
 dynamic = ["version"]
 requires-python = ">=3.14,<3.15"

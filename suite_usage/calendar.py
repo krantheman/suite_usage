@@ -5,10 +5,11 @@ few properties, or None for a request that is not worth a row. Properties are co
 flags and key names only: never a title, description, location, note or email address.
 """
 
-import json
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
+
+from suite_usage.forms import as_list, bucket, email, flag, guests, parsed
 
 Props = dict[str, Any]
 Described = tuple[str, Props]
@@ -44,12 +45,6 @@ def describe(method: str, path: str, form: Form, user: str) -> Described | None:
     return None
 
 
-def platform(user_agent: str) -> str:
-    """Answer phone for a phone browser or installed phone app, desktop for the rest."""
-
-    return "phone" if any(mark in user_agent for mark in ("iPhone", "Android", "Mobi")) else "desktop"
-
-
 def _page_view(path: str) -> str:
     segments = path.strip("/").split("/")
     return next((segment for segment in segments if segment in PAGE_VIEWS), "default")
@@ -81,7 +76,7 @@ def _event_edited(scope: str) -> Callable[[Form, str], Described]:
 
 
 def _instance_edited(form: Form, user: str) -> Described:
-    patch = _parsed(form.get("patch"))
+    patch = parsed(form.get("patch"))
     keys = patch.keys() if isinstance(patch, dict) else ()
     # A patch key is a JMAP path such as participants/<id>/participationStatus: keep the
     # first segment, so no participant id is stored.
@@ -93,7 +88,7 @@ def _event_deleted(scope: str) -> Callable[[Form, str], Described]:
     def read(form: Form, user: str) -> Described:
         props: Props = {"scope": scope}
         if scope == "all":
-            props["count"] = len(_list(form.get("ids")))
+            props["count"] = len(as_list(form.get("ids")))
         return "event_deleted", props
 
     return read
@@ -111,13 +106,13 @@ def _rsvp(source: str) -> Callable[[Form, str], Described]:
 
 
 def _availability(form: Form, user: str) -> Described:
-    return "availability_checked", {"people": _bucket(len(_list(form.get("emails"))))}
+    return "availability_checked", {"people": bucket(len(as_list(form.get("emails"))))}
 
 
 def _search(form: Form, user: str) -> Described:
     return "event_searched", {
         "has_text": bool(form.get("text")),
-        "has_filters": bool(_parsed(form.get("filters"))),
+        "has_filters": bool(parsed(form.get("filters"))),
     }
 
 
@@ -184,56 +179,20 @@ def _describe_resource(method: str, segments: list[str], form: Form) -> Describe
 def _event_shape(form: Form, user: str) -> Props:
     """Counts and flags that say what kind of event this is, and nothing it says."""
 
-    own = user.lower()
-    emails = [_email(participant) for participant in _list(form.get("participants"))]
-    guests = [email for email in emails if email and email != own]
-    domain = own.rpartition("@")[2]
-    hrefs = [str(link.get("href") or "") for link in _list(form.get("links")) if isinstance(link, dict)]
-    alerts = _list(form.get("alerts"))
+    others, external = guests([email(participant) for participant in as_list(form.get("participants"))], user)
+    hrefs = [str(link.get("href") or "") for link in as_list(form.get("links")) if isinstance(link, dict)]
+    alerts = as_list(form.get("alerts"))
     return {
-        "guests": _bucket(len(guests)),
-        "external_guests": any(email.rpartition("@")[2] != domain for email in guests),
-        "recurring": bool(_parsed(form.get("recurrence_rule"))),
-        "alerts": "custom" if alerts else "default" if _flag(form.get("use_default_alerts")) else "none",
+        "guests": bucket(len(others)),
+        "external_guests": external,
+        "recurring": bool(parsed(form.get("recurrence_rule"))),
+        "alerts": "custom" if alerts else "default" if flag(form.get("use_default_alerts")) else "none",
         "video": "meet" if any("/meet/" in href for href in hrefs) else "other" if hrefs else "none",
-        "has_location": bool(_list(form.get("locations"))),
-        "all_day": _flag(form.get("show_without_time")),
-        "draft": _flag(form.get("draft")),
-        "sends_invites": _flag(form.get("send_scheduling_messages")),
+        "has_location": bool(as_list(form.get("locations"))),
+        "all_day": flag(form.get("show_without_time")),
+        "draft": flag(form.get("draft")),
+        "sends_invites": flag(form.get("send_scheduling_messages")),
     }
-
-
-def _email(participant: Any) -> str:
-    if not isinstance(participant, dict):
-        return ""
-    address = participant.get("email") or participant.get("calendarAddress") or ""
-    return str(address).lower().removeprefix("mailto:").strip()
-
-
-def _bucket(count: int) -> str:
-    if count == 0:
-        return "0"
-    if count <= 3:
-        return "1-3"
-    return "4-10" if count <= 10 else "10+"
-
-
-def _parsed(value: Any) -> Any:
-    if isinstance(value, str) and value[:1] in ("[", "{"):
-        try:
-            return json.loads(value)
-        except ValueError:
-            return None
-    return value
-
-
-def _list(value: Any) -> list:
-    parsed = _parsed(value)
-    return parsed if isinstance(parsed, list) else []
-
-
-def _flag(value: Any) -> bool:
-    return str(value).lower() in ("1", "true")
 
 
 def _instant(value: Any) -> datetime | None:

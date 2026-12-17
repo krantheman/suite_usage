@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 
 from frappe.tests import UnitTestCase
 
-from suite_usage.calendar import describe, platform
+from suite_usage.calendar import describe
 
 ME = "maya@example.com"
 EVENT = "/api/method/suite.calendar.doctype.calendar_event.calendar_event"
@@ -122,11 +122,3 @@ class TestDescribe(UnitTestCase):
         ):
             with self.subTest(path):
                 self.assertIsNone(describe(method, path, {}, ME))
-
-    def test_phones_are_told_apart_from_desktops(self) -> None:
-        iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"
-        android = (
-            "Mozilla/5.0 (Linux; Android 15; Pixel 10) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
-        )
-        mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15"
-        self.assertEqual([platform(iphone), platform(android), platform(mac)], ["phone", "phone", "desktop"])
