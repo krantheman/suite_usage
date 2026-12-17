@@ -1,0 +1,65 @@
+from datetime import UTC, datetime, timedelta
+
+import frappe
+from frappe.tests import IntegrationTestCase
+
+from suite_usage.capture import _row, after_request
+
+ME = "Administrator"
+BOOKING_PAGE = "/api/suite/calendar/booking-pages/maya-30"
+
+
+class Request:
+    """The parts of a Werkzeug request the hook reads, after Suite's router has run."""
+
+    def __init__(self, method: str, path: str, original_path: str | None = None) -> None:
+        self.method = method
+        self.path = path
+        self.environ = {"suite.original_path": original_path} if original_path else {}
+        self.headers = {"User-Agent": "Mozilla/5.0 (Macintosh)"}
+        self.after_response = Queue()
+
+
+class Queue:
+    def __init__(self) -> None:
+        self.functions: list = []
+
+    def add(self, function) -> None:
+        self.functions.append(function)
+
+
+class Response:
+    def __init__(self, status_code: int = 200) -> None:
+        self.status_code = status_code
+
+
+def rewritten(method: str, original_path: str) -> Request:
+    return Request(method, "/api/v2/method/suite.calendar.http.routes.handler", original_path)
+
+
+class TestCapture(IntegrationTestCase):
+    def setUp(self) -> None:
+        frappe.local.form_dict = frappe._dict()
+
+    def tearDown(self) -> None:
+        frappe.set_user(ME)
+
+    def test_a_resource_call_is_logged_under_the_path_the_client_sent(self) -> None:
+        row = _row(Response(), rewritten("POST", "/api/suite/calendar/frappe-account/leave"))
+        self.assertEqual((row["event"], row["user"]), ("leave_applied", ME))
+
+    def test_someone_not_signed_in_is_logged_only_for_booking_actions_that_worked(self) -> None:
+        frappe.set_user("Guest")
+        self.assertIsNone(_row(Response(), Request("GET", "/calendar/anything")))
+        self.assertIsNone(_row(Response(404), rewritten("GET", "/api/suite/calendar/booking-pages/junk")))
+        self.assertIsNone(_row(Response(429), rewritten("GET", BOOKING_PAGE)))
+        self.assertEqual(_row(Response(), rewritten("GET", BOOKING_PAGE))["event"], "booking_page_viewed")
+
+    def test_arguments_the_mapping_cannot_read_queue_nothing_and_never_raise(self) -> None:
+        start = datetime(2026, 11, 1)
+        frappe.local.form_dict = frappe._dict(
+            from_date=start.isoformat(), to_date=(start + timedelta(days=150)).replace(tzinfo=UTC).isoformat()
+        )
+        request = Request("POST", "/api/method/suite.calendar.api.get_calendar_events_with_shared")
+        after_request(Response(), request)
+        self.assertEqual(request.after_response.functions, [])

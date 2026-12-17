@@ -20,6 +20,10 @@ PAGE_VIEWS = ("month", "week", "day", "agenda", "search", "profile")
 EVENT_MODULE = "suite.calendar.doctype.calendar_event.calendar_event"
 RSVP_ANSWERS = ("accepted", "tentative", "declined")
 LEAVE_ACTIONS = ("approve", "reject", "cancel")
+# What someone who is not signed in does on a public booking page.
+GUEST_EVENTS = frozenset(
+    {"booking_page_viewed", "booking_code_sent", "booking_made", "booking_moved", "booking_cancelled"}
+)
 IDENTIFYING_KEYS = frozenset({"account", "id", "uid", "master_id", "recurrence_id", "page", "slug", "cmd"})
 
 

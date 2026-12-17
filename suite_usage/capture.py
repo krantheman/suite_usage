@@ -9,6 +9,7 @@ from typing import Any
 
 import frappe
 from frappe.utils import add_days, now_datetime
+from suite.composition.http import ORIGINAL_PATH
 
 from suite_usage import calendar
 
@@ -16,25 +17,44 @@ KEEP_DAYS = 180
 
 
 def after_request(response: Any, request: Any) -> None:
-    """Queue a row for this request when it stands for something a person did in Calendar."""
+    """Queue a row for this request when it stands for something a person did in Calendar.
 
+    Never raises: Frappe runs after_request hooks in a row, and a failure here would skip
+    the hooks after this one."""
+
+    try:
+        row = _row(response, request)
+    except Exception:
+        frappe.logger("suite_usage").error("Could not describe a request", exc_info=True)
+        return
+    if row:
+        request.after_response.add(lambda: _write(row))
+
+
+def _row(response: Any, request: Any) -> dict | None:
     if response is None or frappe.conf.get("suite_usage_disabled"):
-        return
+        return None
     session = getattr(frappe.local, "session", None)
-    callbacks = getattr(request, "after_response", None)
-    if not session or not callbacks:
-        return
+    if not session or not getattr(request, "after_response", None):
+        return None
 
     user = session.user or "Guest"
-    described = calendar.describe(request.method, request.path, frappe.local.form_dict or {}, user)
+    # Suite rewrites /api/suite/... to /api/v2/method/... before the request is handled.
+    path = request.environ.get(ORIGINAL_PATH) or request.path
+    described = calendar.describe(request.method, path, frappe.local.form_dict or {}, user)
     if not described:
-        return
+        return None
 
     event, properties = described
     status = int(getattr(response, "status_code", 200) or 200)
+    # Anyone can send a request without signing in: keep only booking actions that worked,
+    # which Suite rate-limits per address, so strangers cannot fill the table.
+    if user == "Guest" and (event not in calendar.GUEST_EVENTS or status >= 400):
+        return None
+
     # db_insert skips the timestamps and owner that insert() would fill in.
     at = now_datetime()
-    row = {
+    return {
         "doctype": "Usage Event",
         "creation": at,
         "modified": at,
@@ -48,7 +68,6 @@ def after_request(response: Any, request: Any) -> None:
         "status_code": status,
         "properties": frappe.as_json(properties, indent=None),
     }
-    callbacks.add(lambda: _write(row))
 
 
 def _write(row: dict) -> None:
