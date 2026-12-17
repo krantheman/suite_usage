@@ -1,0 +1,20 @@
+[project]
+name = "suite_usage"
+authors = [
+    { name = "Frappe Technologies Pvt Ltd", email = "developers@frappe.io" },
+]
+description = "Temporary log of how people use Suite Calendar, read from its API calls."
+readme = "README.md"
+dynamic = ["version"]
+requires-python = ">=3.14,<3.15"
+dependencies = []
+
+[build-system]
+requires = ["flit_core >=3.4,<4"]
+build-backend = "flit_core.buildapi"
+
+[tool.ruff]
+line-length = 110
+
+[tool.ruff.lint]
+select = ["F", "E", "W", "I", "UP", "B", "RUF"]

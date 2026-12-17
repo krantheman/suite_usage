@@ -1,0 +1,132 @@
+import json
+from datetime import UTC, datetime, timedelta
+
+from frappe.tests import UnitTestCase
+
+from suite_usage.calendar import describe, platform
+
+ME = "maya@example.com"
+EVENT = "/api/method/suite.calendar.doctype.calendar_event.calendar_event"
+API = "/api/method/suite.calendar.api"
+
+
+class TestDescribe(UnitTestCase):
+    def test_a_new_event_is_described_by_counts_and_flags_not_its_content(self) -> None:
+        body = {
+            "title": "Salary review",
+            "description": "private notes",
+            "participants": [
+                {"email": f"mailto:{ME.upper()}"},
+                {"email": "sofia@example.com"},
+                {"email": "lee@partner.org"},
+            ],
+            "links": [{"href": "https://example.com/meet/abc-defg-hij"}],
+            "recurrence_rule": {"frequency": "weekly"},
+            "use_default_alerts": True,
+            "locations": [{"name": "Room 2"}],
+            "send_scheduling_messages": True,
+        }
+        expected = {
+            "guests": "1-3",
+            "external_guests": True,
+            "recurring": True,
+            "alerts": "default",
+            "video": "meet",
+            "has_location": True,
+            "all_day": False,
+            "draft": False,
+            "sends_invites": True,
+        }
+        form_encoded = {
+            key: json.dumps(value) if isinstance(value, dict | list) else value for key, value in body.items()
+        }
+        form_encoded["send_scheduling_messages"] = "1"
+        form_encoded["use_default_alerts"] = "1"
+        for label, form in (("json body", body), ("form-encoded body", form_encoded)):
+            with self.subTest(label):
+                event, props = describe("POST", f"{EVENT}.add_calendar_event", form, ME)
+                self.assertEqual(event, "event_created")
+                self.assertEqual(props, expected)
+                self.assertNotIn("Salary", json.dumps(props))
+
+    def test_edits_and_deletes_say_which_occurrences_they_touched(self) -> None:
+        cases = (
+            ("POST", f"{EVENT}.update_calendar_event", "event_edited", "all"),
+            ("POST", f"{EVENT}.update_calendar_event_instance", "event_edited", "this"),
+            ("POST", f"{API}.split_calendar_event_series", "event_edited", "following"),
+            ("POST", f"{EVENT}.delete_calendar_events", "event_deleted", "all"),
+            ("POST", f"{EVENT}.delete_calendar_event_instance", "event_deleted", "this"),
+            ("POST", f"{API}.delete_calendar_event_series_from", "event_deleted", "following"),
+        )
+        for method, path, event, scope in cases:
+            with self.subTest(path):
+                described = describe(method, path, {}, ME)
+                self.assertEqual((described[0], described[1]["scope"]), (event, scope))
+
+    def test_an_occurrence_edit_keeps_field_names_but_no_participant_ids(self) -> None:
+        patch = {"start": "2026-12-18T10:00:00", "participants/sofia-id/participationStatus": "accepted"}
+        _, props = describe(
+            "POST", f"{EVENT}.update_calendar_event_instance", {"patch": json.dumps(patch)}, ME
+        )
+        self.assertEqual(props["changed"], ["participants", "start"])
+
+    def test_only_the_grid_window_counts_as_loading_the_calendar(self) -> None:
+        today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        path = f"{API}.get_calendar_events_with_shared"
+        today_list = {"from_date": today.isoformat(), "to_date": (today + timedelta(hours=23)).isoformat()}
+        self.assertIsNone(describe("POST", path, today_list, ME))
+
+        # The grid asks for a month and a week before the month on screen, through three months after.
+        shown = today.replace(day=1)
+        grid = {
+            "from_date": (shown - timedelta(days=38)).isoformat(),
+            "to_date": (shown + timedelta(days=130)).isoformat(),
+        }
+        self.assertEqual(describe("POST", path, grid, ME), ("calendar_window_loaded", {"months_from_now": 0}))
+
+    def test_a_guest_viewing_a_booking_page_is_not_a_host_editing_it(self) -> None:
+        prefix = "/api/suite/calendar/booking-pages"
+        self.assertEqual(
+            describe("GET", f"{prefix}/maya-30", {}, "Guest"), ("booking_page_viewed", {"page": "maya-30"})
+        )
+        self.assertEqual(
+            describe("POST", f"{prefix}/maya-30/bookings", {}, "Guest"), ("booking_made", {"page": "maya-30"})
+        )
+        self.assertEqual(
+            describe("PATCH", f"{prefix}/bp-1", {"page": "bp-1", "title": "x", "duration": 30}, ME),
+            ("booking_page_edited", {"changed": ["duration", "title"]}),
+        )
+
+    def test_answers_record_where_they_came_from(self) -> None:
+        self.assertEqual(
+            describe("POST", f"{API}.invites.rsvp_to_invite", {"response": "declined"}, ME),
+            ("invite_answered", {"answer": "declined", "source": "mail"}),
+        )
+        self.assertEqual(
+            describe(
+                "POST", f"{API}.rsvp_calendar_event", {"response": "Accepted", "recurrence_id": "r1"}, ME
+            ),
+            ("invite_answered", {"answer": "accepted", "source": "calendar", "one_occurrence": True}),
+        )
+
+    def test_page_loads_name_the_view_and_other_requests_are_ignored(self) -> None:
+        self.assertEqual(
+            describe("GET", "/calendar/account/a/week/2026/12/17", {}, ME),
+            ("calendar_opened", {"view": "week"}),
+        )
+        self.assertEqual(describe("GET", "/calendar", {}, ME), ("calendar_opened", {"view": "default"}))
+        for method, path in (
+            ("GET", "/mail"),
+            ("POST", "/api/method/suite.mail.api.send"),
+            ("GET", "/api/suite/calendar/events"),
+        ):
+            with self.subTest(path):
+                self.assertIsNone(describe(method, path, {}, ME))
+
+    def test_phones_are_told_apart_from_desktops(self) -> None:
+        iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"
+        android = (
+            "Mozilla/5.0 (Linux; Android 15; Pixel 10) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36"
+        )
+        mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15"
+        self.assertEqual([platform(iphone), platform(android), platform(mac)], ["phone", "phone", "desktop"])
