@@ -14,6 +14,7 @@ person's own folders and rules.
 | --- | --- |
 | `calendar_opened` (full page load) | `view` |
 | `calendar_view_shown` (move inside the app) | `view` (month, week, day, agenda, search, profile) |
+| `calendar_entered` (the view Calendar opens to) | `view` |
 | `calendar_window_loaded` | `months_from_now` |
 | `event_created` | `guests`, `external_guests`, `recurring`, `alerts`, `video`, `has_location`, `all_day`, `draft`, `sends_invites` |
 | `event_edited` | `scope` (all, this, following), and the same shape, or `changed` field names for one occurrence |
@@ -64,6 +65,10 @@ It checks the address once a second and reports each new Calendar or Mail addres
 `suite_usage.pages.seen`. The row keeps only the view or area, never the address, and a
 person counts once per view or area in each 30-minute window. Uninstalling the app removes
 the script.
+
+The first view someone lands on after coming into Calendar is logged as `calendar_entered`
+instead. Calendar opens to the view the person last used, so this shows the view each
+person has settled on.
 
 Still not seen: the Today button or date picker, abandoned forms and drafts, reading time,
 and notification taps.

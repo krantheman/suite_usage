@@ -6,6 +6,11 @@ that reports each new Calendar or Mail address to `seen`, and `describe` turns t
 into a `calendar_view_shown` or `mail_page_shown` row. Only the view or area is kept, never
 the address, and a person counts once per view or area in each 30-minute window.
 
+The first Calendar view someone lands on after coming into Calendar is a
+`calendar_entered` row instead. Calendar opens to the view the person last used, so this
+says which view each person has settled on. The bare `/calendar` address, before Calendar
+has picked a view, is not logged; the script reports the view it lands on next.
+
 Removing the app removes the script: Suite's page is served without it from then on.
 """
 
@@ -14,6 +19,8 @@ from typing import Any
 
 import frappe
 
+from suite_usage.forms import flag
+
 SEEN = "suite_usage.pages.seen"
 SEEN_PATHS = frozenset(f"{prefix}{SEEN}" for prefix in ("/api/method/", "/api/v1/method/", "/api/v2/method/"))
 SHOWN = {"calendar_opened": ("calendar_view_shown", "view"), "mail_opened": ("mail_page_shown", "area")}
@@ -21,7 +28,7 @@ SCRIPT = b"<script>" + (Path(__file__).parent / "seen.js").read_bytes().strip() 
 
 
 @frappe.whitelist(methods=["GET"])
-def seen(path: str) -> None:
+def seen(path: str, entered: str | None = None) -> None:
     """Nothing to do here: the after_request hook logs the report."""
 
 
@@ -35,6 +42,10 @@ def describe(method: str, path: str, form: Any, opened: Any) -> tuple[str, str, 
     if not described or described[1] not in SHOWN:
         return None
     app, event, properties = described
+    if event == "calendar_opened" and flag(form.get("entered")):
+        if properties["view"] == "default":
+            return None
+        return app, "calendar_entered", {**properties, "_once": properties["view"]}
     event, key = SHOWN[event]
     return app, event, {**properties, "_once": properties[key]}
 

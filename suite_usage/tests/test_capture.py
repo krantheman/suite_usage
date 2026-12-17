@@ -91,6 +91,16 @@ class TestCapture(IntegrationTestCase):
         frappe.local.form_dict.path = "/calendar/account/a1/day"
         self.assertEqual(_row(Response(), moved)["properties"], {"view": "day"})
 
+    def test_coming_into_calendar_logs_the_view_it_opens_to_once_it_has_one(self) -> None:
+        frappe.cache.delete_keys("suite_usage:")  # nosemgrep: frappe-cache-breaks-multitenancy
+        moved = Request("GET", "/api/method/suite_usage.pages.seen")
+        frappe.local.form_dict = frappe._dict(path="/calendar", entered="1")
+        self.assertIsNone(_row(Response(), moved))
+
+        frappe.local.form_dict.path = "/calendar/account/a1/agenda"
+        opened = _row(Response(), moved)
+        self.assertEqual((opened["event"], opened["properties"]), ("calendar_entered", {"view": "agenda"}))
+
     def test_only_suite_pages_for_someone_signed_in_get_the_route_script(self) -> None:
         def page() -> Page:
             return Page("<html><head></head><body></body></html>", mimetype="text/html")
