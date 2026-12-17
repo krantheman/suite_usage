@@ -4,9 +4,16 @@
 worth a row. Properties are counts, flags, folder roles and action names only: never a
 subject, body, address, custom folder or rule name, or message id.
 
-Mail reloads lists, open conversations and searches after almost every action, so those
-reads carry a `_once` key: capture logs each at most once a window per person (see
-`capture.first_time`). The key is hashed there and never stored.
+Mail reloads lists and searches after almost every action, so those reads carry a `_once`
+key: capture logs each at most once a window per person (see `capture.first_time`). The key
+is hashed there and never stored.
+
+Mail also prefetches conversations with the same call that opens one, so an open is not
+logged; opening an unread conversation marks it read with its message ids, and that is
+logged as `conversation_read`.
+
+The list call names a folder by its id. `_finish` looks up its role after the response has
+gone, so the lookup never slows the request.
 """
 
 from collections.abc import Callable, Mapping
@@ -84,11 +91,29 @@ def _choice(value: Any, choices: frozenset[str]) -> str:
     return value if value in choices else "other" if value else "none"
 
 
+def role_of(mailboxes: list[dict], mailbox_id: Any) -> str:
+    """The standard role of the mailbox with this id, or "folder" for one of the person's own."""
+
+    for mailbox in mailboxes:
+        if mailbox.get("id") == mailbox_id:
+            return _folder(mailbox.get("role")) if mailbox.get("role") else "folder"
+    return "folder"
+
+
+def _role_finder(account: str, mailbox_id: Any) -> Callable[[Props], Props]:
+    def finish(props: Props) -> Props:
+        from suite.mail.jmap import get_cached_mailboxes
+
+        return {**props, "folder": role_of(get_cached_mailboxes(account), mailbox_id)}
+
+    return finish
+
+
 def _list_viewed(all_inboxes: bool) -> Callable[[Form, str], Described]:
     def read(form: Form, user: str) -> Described:
         folder = form.get("folder") if all_inboxes else form.get("mailbox")
         more = bool(str(form.get("start") or "0") != "0" or form.get("cursor"))
-        props = {
+        props: Props = {
             "folder": _folder(folder),
             "filter": _choice(form.get("filter_by"), FILTERS),
             "tab": _choice(form.get("category"), TABS),
@@ -96,17 +121,23 @@ def _list_viewed(all_inboxes: bool) -> Callable[[Form, str], Described]:
             "more": more,
         }
         once = (form.get("account"), folder, form.get("filter_by"), form.get("category"), more)
-        return "mail_list_viewed", {**props, "_once": repr(once)}
+        props["_once"] = repr(once)
+        if props["folder"] == "folder" and not all_inboxes:
+            props["_finish"] = _role_finder(str(form.get("account") or ""), folder)
+        return "mail_list_viewed", props
 
     return read
 
 
-def _conversation_opened(form: Form, user: str) -> Described:
-    view = form.get("view")
-    return "conversation_opened", {
-        "folder": _folder(view),
-        "from_search": bool(form.get("match")),
-        "_once": repr((form.get("account"), form.get("thread_id"))),
+def _seen(form: Form, user: str) -> Described:
+    """Opening an unread conversation marks its messages read; marking unread is a choice."""
+
+    if flag(form.get("seen")):
+        return "conversation_read", {"messages": bucket(len(as_list(form.get("ids"))))}
+    return "mail_acted", {
+        "action": "unread",
+        "count": bucket(len(as_list(form.get("ids"))) or 1),
+        "via": "message",
     }
 
 
@@ -158,12 +189,10 @@ def _sent(from_draft: bool) -> Callable[[Form, str], Described | None]:
 
 
 def _acted(via: str, action: str | None = None, ids: str = "ids") -> Callable[[Form, str], Described | None]:
-    """Something done to mail. Marking read is left out: opening a conversation does it."""
+    """Something done to mail, by hand: marking read here is the row or keyboard action."""
 
     def read(form: Form, user: str) -> Described | None:
         name = action or word(form.get("action"))
-        if name == "read":
-            return None
         count = len(as_list(form.get(ids))) or 1
         return "mail_acted", {"action": name, "count": bucket(count), "via": via}
 
@@ -212,7 +241,6 @@ RPC: dict[str, Callable[[Form, str], Described | None]] = {
     # Reading
     "mail.get_threads": _list_viewed(all_inboxes=False),
     "mail.get_unified_threads": _list_viewed(all_inboxes=True),
-    "mail.open_conversation": _conversation_opened,
     "mail.search_mails": _searched,
     # Writing
     "mail.create_mail": _sent(from_draft=False),
@@ -240,7 +268,7 @@ RPC: dict[str, Callable[[Form, str], Described | None]] = {
     "mail.set_mails_spam_status": _toggled("spam", "junk", "not_junk"),
     "mail.set_flagged": _toggled("flagged", "star", "unstar"),
     "mail.pin_mails": _toggled("pinned", "pin", "unpin"),
-    "mail.set_mails_seen": _toggled("seen", "read", "unread"),
+    "mail.set_mails_seen": _seen,
     "mail.undo_conversation_action": _with("action_undone"),
     "mail.clear_list": lambda form, user: (
         "list_cleared",

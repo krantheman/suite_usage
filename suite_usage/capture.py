@@ -51,6 +51,7 @@ def _row(response: Any, request: Any) -> dict | None:
 
     app, event, properties = described
     once, window = properties.pop("_once", None), properties.pop("_window", ONCE_WINDOW)
+    finish = properties.pop("_finish", None)
     status = int(getattr(response, "status_code", 200) or 200)
     # Anyone can send a request without signing in: keep only booking actions that worked,
     # which Suite rate-limits per address, so strangers cannot fill the table.
@@ -73,7 +74,8 @@ def _row(response: Any, request: Any) -> dict | None:
         "platform": platform(request.headers.get("User-Agent", "")),
         "ok": int(status < 400),
         "status_code": status,
-        "properties": frappe.as_json(properties, indent=None),
+        "properties": properties,
+        "_finish": finish,
     }
 
 
@@ -102,6 +104,16 @@ def platform(user_agent: str) -> str:
 
 
 def _write(row: dict) -> None:
+    """Runs after the response has gone, so a lookup to finish the row costs the person nothing."""
+
+    row = dict(row)
+    properties, finish = row["properties"], row.pop("_finish", None)
+    if finish:
+        try:
+            properties = finish(properties)
+        except Exception:
+            frappe.logger("suite_usage").error("Could not finish a usage event", exc_info=True)
+    row["properties"] = frappe.as_json(properties, indent=None)
     try:
         frappe.get_doc(row).db_insert()
         # Runs after the response, outside the request's transaction.

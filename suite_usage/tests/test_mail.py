@@ -2,7 +2,7 @@ import json
 
 from frappe.tests import UnitTestCase
 
-from suite_usage.mail import describe
+from suite_usage.mail import describe, role_of
 
 ME = "maya@example.com"
 MAIL = "/api/method/suite.mail.api.mail"
@@ -48,25 +48,30 @@ class TestDescribe(UnitTestCase):
         event, props = describe("POST", f"{MAIL}.update_draft_mail", {"submit": True}, ME)
         self.assertEqual((event, props["kind"]), ("mail_sent", "draft"))
 
-    def test_a_folder_of_the_persons_own_is_never_named(self) -> None:
-        _, own = describe("POST", f"{MAIL}.get_threads", {"account": "a", "mailbox": "Clients 2027"}, ME)
+    def test_a_folder_is_logged_by_its_role_and_never_by_its_name(self) -> None:
         _, inbox = describe(
             "POST", f"{MAIL}.get_threads", {"account": "a", "mailbox": "inbox", "category": "updates"}, ME
         )
-        self.assertEqual((own["folder"], inbox["folder"], inbox["tab"]), ("folder", "inbox", "updates"))
-        _, opened = describe(
-            "POST", f"{MAIL}.open_conversation", {"account": "a", "view": "Clients 2027"}, ME
+        self.assertEqual((inbox["folder"], inbox["tab"]), ("inbox", "updates"))
+        # The app names folders by id; the role is looked up once the response has gone.
+        mailboxes = [{"id": "m1", "role": "Inbox", "name": "Inbox"}, {"id": "m9", "name": "Clients 2027"}]
+        self.assertEqual(
+            [role_of(mailboxes, mailbox) for mailbox in ("m1", "m9", "gone")], ["inbox", "folder", "folder"]
         )
-        self.assertEqual(opened["folder"], "folder")
 
-    def test_marking_read_is_left_out_because_opening_a_conversation_does_it(self) -> None:
-        act = f"{MAIL}.act_on_conversations"
-        self.assertIsNone(describe("POST", act, {"action": "read", "thread_ids": ["t1"]}, ME))
-        self.assertIsNone(describe("POST", f"{MAIL}.set_mails_seen", {"seen": True, "ids": ["m1"]}, ME))
+    def test_a_read_is_an_unread_conversation_opened_and_prefetches_are_not_reads(self) -> None:
+        self.assertIsNone(
+            describe("POST", f"{MAIL}.open_conversation", {"account": "a", "thread_id": "t1"}, ME)
+        )
+        self.assertEqual(
+            describe("POST", f"{MAIL}.set_mails_seen", {"seen": True, "ids": ["m1", "m2"]}, ME),
+            ("conversation_read", {"messages": "1-3"}),
+        )
         self.assertEqual(
             describe("POST", f"{MAIL}.set_mails_seen", {"seen": False, "ids": ["m1"]}, ME),
             ("mail_acted", {"action": "unread", "count": "1-3", "via": "message"}),
         )
+        act = f"{MAIL}.act_on_conversations"
         self.assertEqual(
             describe("POST", act, {"action": "archive", "thread_ids": json.dumps(["t"] * 12)}, ME),
             ("mail_acted", {"action": "archive", "count": "10+", "via": "conversation"}),

@@ -66,16 +66,16 @@ class TestCapture(IntegrationTestCase):
 
     def test_mail_reloads_count_once_per_window(self) -> None:
         frappe.local.form_dict = frappe._dict(
-            account=f"acct-{frappe.generate_hash(length=8)}", thread_id="t1"
+            account=f"acct-{frappe.generate_hash(length=8)}", mailbox="inbox", limit=20
         )
-        opened = Request("POST", "/api/method/suite.mail.api.mail.open_conversation")
-        first, again = _row(Response(), opened), _row(Response(), opened)
-        self.assertEqual((first["app"], first["event"]), ("mail", "conversation_opened"))
+        listed = Request("POST", "/api/method/suite.mail.api.mail.get_threads")
+        first, again = _row(Response(), listed), _row(Response(), listed)
+        self.assertEqual((first["app"], first["event"]), ("mail", "mail_list_viewed"))
         self.assertNotIn("_once", first["properties"])
         self.assertIsNone(again)
 
-        frappe.local.form_dict.thread_id = "t2"
-        self.assertIsNotNone(_row(Response(), opened))
+        frappe.local.form_dict.mailbox = "sent"
+        self.assertIsNotNone(_row(Response(), listed))
 
     def test_phones_are_told_apart_from_desktops(self) -> None:
         iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"
