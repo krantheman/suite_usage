@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import frappe
 from frappe.tests import IntegrationTestCase
+from werkzeug.wrappers import Response as Page
 
 from suite_usage.capture import _row, after_request, platform
 
@@ -76,6 +77,33 @@ class TestCapture(IntegrationTestCase):
 
         frappe.local.form_dict.mailbox = "sent"
         self.assertIsNotNone(_row(Response(), listed))
+
+    def test_a_move_inside_calendar_counts_once_per_view_in_a_window(self) -> None:
+        frappe.cache.delete_keys("suite_usage:")  # nosemgrep: frappe-cache-breaks-multitenancy
+        moved = Request("GET", "/api/method/suite_usage.pages.seen")
+        frappe.local.form_dict = frappe._dict(path="/calendar/account/a1/week/2026/12/17")
+        first = _row(Response(), moved)
+        self.assertEqual((first["app"], first["event"]), ("calendar", "calendar_view_shown"))
+        self.assertEqual(first["properties"], {"view": "week"})
+
+        frappe.local.form_dict.path = "/calendar/account/a1/week/2026/12/24"
+        self.assertIsNone(_row(Response(), moved))
+        frappe.local.form_dict.path = "/calendar/account/a1/day"
+        self.assertEqual(_row(Response(), moved)["properties"], {"view": "day"})
+
+    def test_only_suite_pages_for_someone_signed_in_get_the_route_script(self) -> None:
+        def page() -> Page:
+            return Page("<html><head></head><body></body></html>", mimetype="text/html")
+
+        calendar_page, desk, signed_out = page(), page(), page()
+        after_request(calendar_page, Request("GET", "/calendar/account/a1/month"))
+        after_request(desk, Request("GET", "/app/user"))
+        frappe.set_user("Guest")
+        after_request(signed_out, Request("GET", "/mail"))
+
+        self.assertEqual(calendar_page.get_data().count(b"suite_usage.pages.seen"), 1)
+        self.assertNotIn(b"<script>", desk.get_data())
+        self.assertNotIn(b"<script>", signed_out.get_data())
 
     def test_phones_are_told_apart_from_desktops(self) -> None:
         iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148"

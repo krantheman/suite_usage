@@ -12,7 +12,7 @@ import frappe
 from frappe.utils import add_days, now_datetime
 from suite.composition.http import ORIGINAL_PATH
 
-from suite_usage import calendar, mail
+from suite_usage import calendar, mail, pages
 
 KEEP_DAYS = 180
 ONCE_WINDOW = 30 * 60
@@ -26,6 +26,10 @@ def after_request(response: Any, request: Any) -> None:
     Never raises: Frappe runs after_request hooks in a row, and a failure here would skip
     the hooks after this one."""
 
+    try:
+        pages.inject(response, request)
+    except Exception:
+        frappe.logger("suite_usage").error("Could not add the route script", exc_info=True)
     try:
         row = _row(response, request)
     except Exception:
@@ -80,6 +84,11 @@ def _row(response: Any, request: Any) -> dict | None:
 
 
 def _describe(method: str, path: str, form: Any, user: str) -> tuple[str, str, dict] | None:
+    def opened(method: str, path: str) -> tuple[str, str, dict] | None:
+        return _describe(method, path, {}, user)
+
+    if moved := pages.describe(method, path, form, opened):
+        return moved
     for app, describe in APPS:
         if described := describe(method, path, form, user):
             return app, *described

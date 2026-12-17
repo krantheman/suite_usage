@@ -13,6 +13,7 @@ person's own folders and rules.
 | Event | Properties |
 | --- | --- |
 | `calendar_opened` (full page load) | `view` |
+| `calendar_view_shown` (move inside the app) | `view` (month, week, day, agenda, search, profile) |
 | `calendar_window_loaded` | `months_from_now` |
 | `event_created` | `guests`, `external_guests`, `recurring`, `alerts`, `video`, `has_location`, `all_day`, `draft`, `sends_invites` |
 | `event_edited` | `scope` (all, this, following), and the same shape, or `changed` field names for one occurrence |
@@ -40,6 +41,7 @@ it counts new mail read, not every look at a conversation.
 | Event | Properties |
 | --- | --- |
 | `mail_opened` (full page load) | `area` (mailbox, thread, all_inboxes, compose, settings, ...) |
+| `mail_page_shown` (move inside the app) | `area` |
 | `mail_list_viewed` | `folder` (a standard role, or `folder` for the person's own), `filter`, `tab`, `all_inboxes`, `more` |
 | `conversation_read` | `messages` |
 | `mail_searched` | `where` (palette, mailbox), `all_accounts`, `filters` (names only) |
@@ -54,9 +56,17 @@ it counts new mail read, not every look at a conversation.
 
 Saving a draft is not logged; sending one is.
 
-Server-side logging cannot see what never reaches the server: switching views inside the
-app, the Today button or date picker, abandoned forms and drafts, reading time, and
-notification taps.
+## Moves inside the app
+
+Suite changes Calendar views and Mail pages in the browser, without a request. The hook
+adds a small script (`suite_usage/pages/seen.js`) to Suite's page for a signed-in person.
+It checks the address once a second and reports each new Calendar or Mail address to
+`suite_usage.pages.seen`. The row keeps only the view or area, never the address, and a
+person counts once per view or area in each 30-minute window. Uninstalling the app removes
+the script.
+
+Still not seen: the Today button or date picker, abandoned forms and drafts, reading time,
+and notification taps.
 
 ## Install and remove
 
