@@ -5,6 +5,7 @@ few properties, or None for a request that is not worth a row. Properties are co
 flags and key names only: never a title, description, location, note or email address.
 """
 
+import re
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
@@ -26,6 +27,31 @@ LEAVE_ACTIONS = ("approve", "cancel", "delete")
 GUEST_EVENTS = frozenset(
     {"booking_page_viewed", "booking_code_sent", "booking_made", "booking_moved", "booking_cancelled"}
 )
+# The fields an edit can change, as Suite names them. A key outside this list is never stored.
+EVENT_FIELDS = frozenset(
+    {
+        "calendar_ids",
+        "title",
+        "start",
+        "duration",
+        "recurrence_rule",
+        "show_without_time",
+        "privacy",
+        "free_busy_status",
+        "description",
+        "locations",
+        "links",
+        "participants",
+        "alerts",
+        "status",
+        "draft",
+        "keywords",
+        "organizer",
+    }
+)
+DURATION = re.compile(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?)?")
+PRIVACY = ("public", "private", "secret")
+DURATIONS = {15: "15m", 30: "30m", 45: "45m", 60: "1h", 90: "90m", 120: "2h"}
 IDENTIFYING_KEYS = frozenset({"account", "id", "uid", "master_id", "recurrence_id", "page", "slug", "cmd"})
 
 
@@ -87,6 +113,12 @@ def _event_edited(scope: str) -> Callable[[Form, str], Described]:
     return read
 
 
+def _event_patched(form: Form, user: str) -> Described:
+    """Suite sends only the fields the person changed, so their names are what was edited."""
+
+    return "event_edited", {"scope": "all", "changed": sorted(EVENT_FIELDS & set(form))}
+
+
 def _instance_edited(form: Form, user: str) -> Described:
     patch = parsed(form.get("patch"))
     keys = patch.keys() if isinstance(patch, dict) else ()
@@ -146,6 +178,7 @@ RPC: dict[str, Callable[[Form, str], Described | None]] = {
     "suite.calendar.api.delete_calendar": _named("calendar_deleted"),
     f"{EVENT_MODULE}.add_calendar_event": _event_created,
     f"{EVENT_MODULE}.update_calendar_event": _event_edited("all"),
+    "suite.calendar.api.edit_calendar_event": _event_patched,
     f"{EVENT_MODULE}.update_calendar_event_instance": _instance_edited,
     "suite.calendar.api.split_calendar_event_series": _event_edited("following"),
     f"{EVENT_MODULE}.delete_calendar_events": _event_deleted("all"),
@@ -214,9 +247,32 @@ def _event_shape(form: Form, user: str) -> Props:
         "video": "meet" if any("/meet/" in href for href in hrefs) else "other" if hrefs else "none",
         "has_location": bool(as_list(form.get("locations"))),
         "all_day": flag(form.get("show_without_time")),
+        "duration": _duration(form),
+        "titled": bool(str(form.get("title") or "").strip()),
+        "has_description": bool(str(form.get("description") or "").strip()),
+        "privacy": _privacy(form.get("privacy")),
+        "free": str(form.get("free_busy_status") or "").lower() == "free",
         "draft": flag(form.get("draft")),
         "sends_invites": flag(form.get("send_scheduling_messages")),
     }
+
+
+def _privacy(value: Any) -> str:
+    privacy = str(value or "").lower()
+    return privacy if privacy in PRIVACY else "default" if not privacy else "other"
+
+
+def _duration(form: Form) -> str:
+    """The length of a timed event, as one of the lengths people pick, or shorter or longer."""
+
+    if flag(form.get("show_without_time")):
+        return "all_day"
+    match = DURATION.fullmatch(str(form.get("duration") or ""))
+    if not match or not any(match.groups()):
+        return "unknown"
+    days, hours, minutes = (int(part or 0) for part in match.groups())
+    total = days * 1440 + hours * 60 + minutes
+    return DURATIONS.get(total) or ("shorter" if total < 60 else "longer")
 
 
 def _instant(value: Any) -> datetime | None:

@@ -16,8 +16,8 @@ person's own folders and rules.
 | `calendar_view_shown` (move inside the app) | `view` (month, week, day, agenda, search, profile) |
 | `calendar_entered` (the view Calendar opens to) | `view` |
 | `calendar_window_loaded` | `months_from_now` |
-| `event_created` | `guests`, `external_guests`, `recurring`, `alerts`, `video`, `has_location`, `all_day`, `draft`, `sends_invites` |
-| `event_edited` | `scope` (all, this, following), and the same shape, or `changed` field names for one occurrence |
+| `event_created` | `guests`, `external_guests`, `recurring`, `alerts`, `video`, `has_location`, `all_day`, `draft`, `sends_invites`, `duration` (15m, 30m, 45m, 1h, 90m, 2h, shorter, longer, all_day), `titled`, `has_description`, `privacy`, `free` |
+| `event_edited` | `scope` (all, this, following), and the same shape, or `changed`: the names of the fields an edit changed |
 | `event_deleted` | `scope`, `count` |
 | `event_searched` | `has_text`, `has_filters` |
 | `availability_checked` | `people` |

@@ -25,6 +25,8 @@ class TestDescribe(UnitTestCase):
             "use_default_alerts": True,
             "locations": [{"name": "Room 2"}],
             "send_scheduling_messages": True,
+            "duration": "PT1H30M",
+            "privacy": "Private",
         }
         expected = {
             "guests": "1-3",
@@ -36,6 +38,11 @@ class TestDescribe(UnitTestCase):
             "all_day": False,
             "draft": False,
             "sends_invites": True,
+            "duration": "90m",
+            "titled": True,
+            "has_description": True,
+            "privacy": "private",
+            "free": False,
         }
         form_encoded = {
             key: json.dumps(value) if isinstance(value, dict | list) else value for key, value in body.items()
@@ -152,3 +159,20 @@ class TestDescribe(UnitTestCase):
         )
         self.assertEqual(describe("DELETE", "/api/suite/account/frappe", {}, ME), ("frappe_disconnected", {}))
         self.assertIsNone(describe("GET", "/api/suite/account/frappe", {}, ME))
+
+    def test_an_edit_keeps_only_the_names_of_the_fields_it_changed(self) -> None:
+        form = {
+            "account": "a1",
+            "id": "e1",
+            "title": "Secret plan",
+            "start": "2026-12-22T17:00:00",
+            "time_zone": "Asia/Kolkata",
+            "duration": "PT30M",
+            "Lunch with Sofia": "1",
+            "send_scheduling_messages": "1",
+        }
+        event, props = describe("POST", f"{API}.edit_calendar_event", form, ME)
+        self.assertEqual(
+            (event, props), ("event_edited", {"scope": "all", "changed": ["duration", "start", "title"]})
+        )
+        self.assertNotIn("Sofia", json.dumps(props))
