@@ -17,10 +17,11 @@ Form = Mapping[str, Any]
 
 RPC_PREFIXES = ("/api/v2/method/", "/api/v1/method/", "/api/method/")
 SUITE_PREFIX = "/api/suite/calendar/"
+FRAPPE_ACCOUNT = "/api/suite/account/frappe"
 PAGE_VIEWS = ("month", "week", "day", "agenda", "search", "profile")
 EVENT_MODULE = "suite.calendar.doctype.calendar_event.calendar_event"
 RSVP_ANSWERS = ("accepted", "tentative", "declined")
-LEAVE_ACTIONS = ("approve", "reject", "cancel")
+LEAVE_ACTIONS = ("approve", "cancel", "delete")
 # What someone who is not signed in does on a public booking page.
 GUEST_EVENTS = frozenset(
     {"booking_page_viewed", "booking_code_sent", "booking_made", "booking_moved", "booking_cancelled"}
@@ -42,6 +43,17 @@ def describe(method: str, path: str, form: Form, user: str) -> Described | None:
     if path.startswith(SUITE_PREFIX):
         return _describe_resource(method, path.removeprefix(SUITE_PREFIX).strip("/").split("/"), form)
 
+    return _frappe_account(method, path.rstrip("/"))
+
+
+def _frappe_account(method: str, path: str) -> Described | None:
+    """Connecting a Frappe account brings HR holidays and leave into Calendar. A finished
+    connection is the Frappe Account row itself; these are the attempts and the disconnects."""
+
+    if method == "POST" and path == f"{FRAPPE_ACCOUNT}/connect":
+        return "frappe_connect_started", {}
+    if method == "DELETE" and path == FRAPPE_ACCOUNT:
+        return "frappe_disconnected", {}
     return None
 
 
@@ -167,13 +179,25 @@ def _describe_resource(method: str, segments: list[str], form: Form) -> Describe
         case "DELETE", ["booking-pages", _]:
             return "booking_page_deleted", {}
         case "GET", ["frappe-account", "events"]:
-            return "hr_calendar_loaded", {}
+            return "hr_calendar_loaded", {"_once": ""}
+        case "GET", ["frappe-account", "leave"]:
+            return "leave_form_opened", {"_once": ""}
         case "POST", ["frappe-account", "leave"]:
-            return "leave_applied", {}
+            return "leave_applied", _leave_shape(form)
         case "POST", ["frappe-account", "leave", "act"]:
             action = str(form.get("action") or "").lower()
             return "leave_acted", {"action": action if action in LEAVE_ACTIONS else "other"}
     return None
+
+
+def _leave_shape(form: Form) -> Props:
+    start, end = _instant(form.get("from_date")), _instant(form.get("to_date"))
+    days = (end - start).days + 1 if start and end and end >= start else 0
+    return {
+        "days": bucket(days),
+        "half_day": bool(form.get("half_day_date")),
+        "approver_picked": bool(form.get("approver")),
+    }
 
 
 def _event_shape(form: Form, user: str) -> Props:

@@ -27,7 +27,10 @@ person's own folders and rules.
 | `booking_page_created`, `booking_page_edited` (`changed`), `booking_page_deleted` | |
 | `booking_page_viewed`, `booking_code_sent`, `booking_made` | `page` |
 | `booking_moved`, `booking_cancelled` (`by`) | |
-| `hr_calendar_loaded`, `leave_applied`, `leave_acted` (`action`) | |
+| `hr_calendar_loaded`, `leave_form_opened` (once per person in 30 minutes) | |
+| `leave_applied` | `days` (bucket), `half_day`, `approver_picked` |
+| `leave_acted` | `action` (approve, cancel, delete) |
+| `frappe_connect_started`, `frappe_disconnected` | |
 
 ## Mail events
 

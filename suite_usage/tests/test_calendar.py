@@ -122,3 +122,33 @@ class TestDescribe(UnitTestCase):
         ):
             with self.subTest(path):
                 self.assertIsNone(describe(method, path, {}, ME))
+
+    def test_leave_is_described_by_its_shape_and_every_action_suite_offers(self) -> None:
+        LEAVE = "/api/suite/calendar/frappe-account/leave"
+        applied = {
+            "leave_type": "Privilege Leave",
+            "from_date": "2026-12-21",
+            "to_date": "2026-12-24",
+            "half_day_date": "2026-12-24",
+            "reason": "Family wedding",
+        }
+        event, props = describe("POST", LEAVE, applied, ME)
+        self.assertEqual(
+            (event, props), ("leave_applied", {"days": "4-10", "half_day": True, "approver_picked": False})
+        )
+        self.assertNotIn("wedding", json.dumps(props))
+        for action in ("approve", "cancel", "delete"):
+            with self.subTest(action):
+                self.assertEqual(
+                    describe("POST", f"{LEAVE}/act", {"name": "HR-LAP-1", "action": action}, ME),
+                    ("leave_acted", {"action": action}),
+                )
+        self.assertEqual(describe("GET", LEAVE, {"on": "2026-12-21"}, ME)[0], "leave_form_opened")
+
+    def test_connecting_and_disconnecting_a_frappe_account_are_logged(self) -> None:
+        self.assertEqual(
+            describe("POST", "/api/suite/account/frappe/connect", {"return_to": "/calendar"}, ME),
+            ("frappe_connect_started", {}),
+        )
+        self.assertEqual(describe("DELETE", "/api/suite/account/frappe", {}, ME), ("frappe_disconnected", {}))
+        self.assertIsNone(describe("GET", "/api/suite/account/frappe", {}, ME))
