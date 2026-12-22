@@ -10,7 +10,9 @@ is hashed there and never stored.
 
 Mail also prefetches conversations with the same call that opens one, so an open is not
 logged; opening an unread conversation marks it read with its message ids, and that is
-logged as `conversation_read`.
+logged as `conversation_read`. All Inboxes marks it read with the same call as the "mark as
+read" action instead, so a read of exactly the conversation open on the page that sent it
+(its `Referer`) is an open there too.
 
 The list call names a folder by its id. `_finish` looks up its role after the response has
 gone, so the lookup never slows the request.
@@ -18,6 +20,7 @@ gone, so the lookup never slows the request.
 
 from collections.abc import Callable, Mapping
 from typing import Any
+from urllib.parse import unquote, urlparse
 
 import frappe
 
@@ -224,6 +227,25 @@ def _draft_kind_finder(account: str, draft_id: str) -> Callable[[Props], Props]:
     return finish
 
 
+def _conversations_acted(form: Form, user: str) -> Described | None:
+    """Opening an unread conversation in All Inboxes marks it read with this call."""
+
+    if word(form.get("action")) == "read" and as_list(form.get("thread_ids")) == [_open_in_all_inboxes()]:
+        return "conversation_read", {"all_inboxes": True}
+    return _ACTED_ON_CONVERSATIONS(form, user)
+
+
+def _open_in_all_inboxes() -> str | None:
+    """The conversation open in All Inboxes on the page that sent this request, if any."""
+
+    request = getattr(frappe.local, "request", None)
+    referer = request.headers.get("Referer", "") if request else ""
+    match urlparse(referer).path.strip("/").split("/"):
+        case ["mail", "all", _, "account", _, thread]:
+            return unquote(thread)
+    return None
+
+
 def _acted(via: str, action: str | None = None, ids: str = "ids") -> Callable[[Form, str], Described | None]:
     """Something done to mail, by hand: marking read here is the row or keyboard action."""
 
@@ -273,6 +295,8 @@ def _counted(event: str, field: str) -> Callable[[Form, str], Described]:
     return lambda form, user: (event, {"count": bucket(len(as_list(form.get(field))))})
 
 
+_ACTED_ON_CONVERSATIONS = _acted("conversation", ids="thread_ids")
+
 RPC: dict[str, Callable[[Form, str], Described | None]] = {
     # Reading
     "mail.get_threads": _list_viewed(all_inboxes=False),
@@ -290,7 +314,7 @@ RPC: dict[str, Callable[[Form, str], Described | None]] = {
     "scheduled.retry_failed_mail": _with("scheduled_mail_changed", action="retry"),
     "scheduled.dismiss_failed_mail": _with("scheduled_mail_changed", action="dismiss"),
     # Acting on mail
-    "mail.act_on_conversations": _acted("conversation", ids="thread_ids"),
+    "mail.act_on_conversations": _conversations_acted,
     "mail.file_mails": _acted("message"),
     "mail.snooze_mails": _acted("message", "snooze"),
     "mail.unsnooze_mails": _acted("message", "unsnooze"),

@@ -41,14 +41,16 @@ minutes. Only a hash of the key reaches Redis, and it expires with the window.
 
 Mail prefetches conversations with the same call that opens one, so opening is not logged.
 Opening an unread conversation marks it read, and that is logged as `conversation_read`:
-it counts new mail read, not every look at a conversation.
+it counts new mail read, not every look at a conversation. All Inboxes marks it read with
+the same call as "mark as read", so a read of exactly the conversation open on the page that
+sent it (the request's `Referer`) is logged as `conversation_read` with `all_inboxes`.
 
 | Event | Properties |
 | --- | --- |
 | `mail_opened` (full page load) | `area` (mailbox, thread, all_inboxes, compose, settings, ...) |
 | `mail_page_shown` (move inside the app) | `area` |
 | `mail_list_viewed` | `folder` (a standard role, or `folder` for the person's own), `filter`, `tab`, `all_inboxes`, `more` |
-| `conversation_read` | `messages` |
+| `conversation_read` | `messages`, or `all_inboxes` |
 | `mail_searched` | `where` (palette, mailbox), `all_accounts`, `filters` (names only) |
 | `mail_sent` | `kind` (new, reply, forward; a sent draft is looked up after the response, and stays `draft` if its queue row is not found), `recipients`, `external`, `cc`, `bcc`, `attachments`, `scheduled`, `undo_send`, `reminder` |
 | `mail_acted` | `action` (archive, trash, snooze, star, pin, read, unread, move, ...), `count`, `via` |

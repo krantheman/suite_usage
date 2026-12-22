@@ -5,6 +5,14 @@ from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from suite_usage.mail import describe, draft_kind, role_of
 
+
+class Page:
+    """A request sent from a page of the app."""
+
+    def __init__(self, address: str) -> None:
+        self.headers = {"Referer": address}
+
+
 ME = "maya@example.com"
 MAIL = "/api/method/suite.mail.api.mail"
 
@@ -77,6 +85,18 @@ class TestDescribe(UnitTestCase):
             describe("POST", act, {"action": "archive", "thread_ids": json.dumps(["t"] * 12)}, ME),
             ("mail_acted", {"action": "archive", "count": "10+", "via": "conversation"}),
         )
+
+    def test_opening_unread_mail_in_all_inboxes_is_a_read_not_a_mark_as_read(self) -> None:
+        act = f"{MAIL}.act_on_conversations"
+        read = {"action": "read", "thread_ids": json.dumps(["t1"])}
+        marked = ("mail_acted", {"action": "read", "count": "1-3", "via": "conversation"})
+        self.addCleanup(setattr, frappe.local, "request", getattr(frappe.local, "request", None))
+
+        frappe.local.request = Page("https://suite.frappe.io/mail/all/inbox/account/a1/t1")
+        self.assertEqual(describe("POST", act, read, ME), ("conversation_read", {"all_inboxes": True}))
+        self.assertEqual(describe("POST", act, {**read, "thread_ids": json.dumps(["t2"])}, ME), marked)
+        frappe.local.request = Page("https://suite.frappe.io/mail/all/inbox")
+        self.assertEqual(describe("POST", act, read, ME), marked)
 
     def test_screening_keeps_the_verdict_not_the_sender(self) -> None:
         props = describe(
