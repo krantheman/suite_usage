@@ -6,6 +6,8 @@ site config to stop logging; `suite_usage_keep_days` (default 180) bounds how lo
 """
 
 import hashlib
+import re
+import sys
 from typing import Any
 
 import frappe
@@ -16,7 +18,10 @@ from suite_usage import calendar, mail, pages
 
 KEEP_DAYS = 180
 ONCE_WINDOW = 30 * 60
+FAILED_WINDOW = 5 * 60
 APPS = (("calendar", calendar.describe), ("mail", mail.describe))
+FAILED_APPS = (("calendar", "suite.calendar."), ("mail", "suite.mail."))
+METHOD = re.compile(r"[a-z0-9_.]{1,140}")
 PHONE_MARKS = ("iPhone", "Android", "Mobi")
 
 
@@ -49,14 +54,16 @@ def _row(response: Any, request: Any) -> dict | None:
     user = session.user or "Guest"
     # Suite rewrites /api/suite/... to /api/v2/method/... before the request is handled.
     path = request.environ.get(ORIGINAL_PATH) or request.path
-    described = _describe(request.method, path, frappe.local.form_dict or {}, user)
+    status = int(getattr(response, "status_code", 200) or 200)
+    described = _describe(request.method, path, frappe.local.form_dict or {}, user) or _failed(
+        request.path, status
+    )
     if not described:
         return None
 
     app, event, properties = described
     once, window = properties.pop("_once", None), properties.pop("_window", ONCE_WINDOW)
     finish = properties.pop("_finish", None)
-    status = int(getattr(response, "status_code", 200) or 200)
     # Anyone can send a request without signing in: keep only booking actions that worked,
     # which Suite rate-limits per address, so strangers cannot fill the table.
     if user == "Guest" and (event not in calendar.GUEST_EVENTS or status >= 400):
@@ -93,6 +100,36 @@ def _describe(method: str, path: str, form: Any, user: str) -> tuple[str, str, d
         if described := describe(method, path, form, user):
             return app, *described
     return None
+
+
+def _failed(path: str, status: int) -> tuple[str, str, dict] | None:
+    """A Mail or Calendar call that failed and is logged as nothing else, named by its method.
+
+    `path` is the one Suite handled, so a /api/suite/... route already reads as its method.
+    A lapsed session (401) is not a failure of the call. Only a method Suite whitelists counts,
+    so made-up names cannot each add a row, and repeats of one failure count once in a few
+    minutes, so a retry loop cannot fill the table."""
+
+    if status < 400 or status == 401:
+        return None
+    method = next((path.removeprefix(p) for p in mail.RPC_PREFIXES if path.startswith(p)), "")
+    for app, root in FAILED_APPS:
+        if method.startswith(root) and METHOD.fullmatch(method) and _whitelisted(method):
+            name = method.removeprefix("suite.")
+            return (
+                app,
+                "request_failed",
+                {"method": name, "_once": f"{name}:{status}", "_window": FAILED_WINDOW},
+            )
+    return None
+
+
+def _whitelisted(method: str) -> bool:
+    """Whether this dotted name is a whitelisted function in a module already loaded. Imports nothing."""
+
+    module, _, name = method.rpartition(".")
+    function = getattr(sys.modules.get(module), name, None)
+    return function is not None and function in frappe.whitelisted
 
 
 def first_time(user: str, event: str, key: str, window: int) -> bool:

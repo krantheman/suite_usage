@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 import frappe
+import suite.mail.api.mail  # noqa: F401  (loaded, as Frappe has by the time a call fails)
 from frappe.tests import IntegrationTestCase
 from werkzeug.wrappers import Response as Page
 
@@ -77,6 +78,44 @@ class TestCapture(IntegrationTestCase):
 
         frappe.local.form_dict.mailbox = "sent"
         self.assertIsNotNone(_row(Response(), listed))
+
+    def test_a_failed_call_nothing_else_logs_is_named_by_its_method_once_a_window(self) -> None:
+        frappe.cache.delete_keys("suite_usage:")  # nosemgrep: frappe-cache-breaks-multitenancy
+        counts = Request(
+            "GET", "/api/v2/method/suite.mail.api.mail.get_tab_counts", "/api/suite/mail/tab-counts"
+        )
+        self.assertIsNone(_row(Response(), counts))
+        self.assertIsNone(_row(Response(401), counts))
+        self.assertIsNone(_row(Response(500), Request("POST", "/api/method/frappe.client.get_list")))
+        self.assertIsNone(_row(Response(417), Request("POST", "/api/method/suite.mail.api.mail.made_up")))
+
+        failed = _row(Response(500), counts)
+        self.assertEqual(
+            (failed["app"], failed["event"], failed["properties"], failed["ok"], failed["status_code"]),
+            ("mail", "request_failed", {"method": "mail.api.mail.get_tab_counts"}, 0, 500),
+        )
+        self.assertIsNone(_row(Response(500), counts))
+        self.assertEqual(_row(Response(417), counts)["status_code"], 417)
+
+    def test_a_quick_create_choice_is_logged_once_per_double_click(self) -> None:
+        frappe.cache.delete_keys("suite_usage:")  # nosemgrep: frappe-cache-breaks-multitenancy
+        report = Request("GET", "/api/method/suite_usage.pages.quick_create")
+        frappe.local.form_dict = frappe._dict(choice="anything", kind="event")
+        self.assertIsNone(_row(Response(), report))
+        frappe.local.form_dict.update(choice="more", kind="anything")
+        self.assertIsNone(_row(Response(), report))
+
+        frappe.local.form_dict.kind = "event"
+        more = _row(Response(), report)
+        self.assertEqual(
+            (more["app"], more["event"], more["properties"]),
+            ("calendar", "quick_create_used", {"choice": "more", "kind": "event"}),
+        )
+        self.assertIsNone(_row(Response(), report))
+        frappe.local.form_dict.kind = "time_off"
+        self.assertEqual(_row(Response(), report)["properties"], {"choice": "more", "kind": "time_off"})
+        frappe.local.form_dict.choice = "create"
+        self.assertEqual(_row(Response(), report)["properties"], {"choice": "create", "kind": "time_off"})
 
     def test_a_move_inside_calendar_counts_once_per_view_in_a_window(self) -> None:
         frappe.cache.delete_keys("suite_usage:")  # nosemgrep: frappe-cache-breaks-multitenancy

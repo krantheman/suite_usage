@@ -11,6 +11,11 @@ The first Calendar view someone lands on after coming into Calendar is a
 says which view each person has settled on. The bare `/calendar` address, before Calendar
 has picked a view, is not logged; the script reports the view it lands on next.
 
+Calendar's quick-create popover makes no request when someone opens its More options, and
+its Create sends the same request as the full form. The script reports either choice to
+`quick_create`, which `describe` turns into a `quick_create_used` row with only the choice
+and whether the popover was making an event or time off.
+
 Removing the app removes the script: Suite's page is served without it from then on.
 """
 
@@ -21,8 +26,12 @@ import frappe
 
 from suite_usage.forms import flag
 
-SEEN = "suite_usage.pages.seen"
-SEEN_PATHS = frozenset(f"{prefix}{SEEN}" for prefix in ("/api/method/", "/api/v1/method/", "/api/v2/method/"))
+PREFIXES = ("/api/method/", "/api/v1/method/", "/api/v2/method/")
+SEEN_PATHS = frozenset(f"{prefix}suite_usage.pages.seen" for prefix in PREFIXES)
+QUICK_PATHS = frozenset(f"{prefix}suite_usage.pages.quick_create" for prefix in PREFIXES)
+QUICK_CHOICES = frozenset({"create", "more"})
+QUICK_KINDS = frozenset({"event", "time_off"})
+QUICK_WINDOW = 3
 SHOWN = {"calendar_opened": ("calendar_view_shown", "view"), "mail_opened": ("mail_page_shown", "area")}
 SCRIPT = b"<script>" + (Path(__file__).parent / "seen.js").read_bytes().strip() + b"</script>"
 
@@ -32,10 +41,17 @@ def seen(path: str, entered: str | None = None) -> None:
     """Nothing to do here: the after_request hook logs the report."""
 
 
+@frappe.whitelist(methods=["GET"])
+def quick_create(choice: str, kind: str) -> None:
+    """Nothing to do here: the after_request hook logs the report."""
+
+
 def describe(method: str, path: str, form: Any, opened: Any) -> tuple[str, str, dict] | None:
     """Answer the row for a route report, using `opened` to read the address the same way
     as a full page load of it."""
 
+    if method == "GET" and path in QUICK_PATHS:
+        return _quick_create(str(form.get("choice") or ""), str(form.get("kind") or ""))
     if method != "GET" or path not in SEEN_PATHS:
         return None
     described = opened("GET", str(form.get("path") or ""))
@@ -48,6 +64,19 @@ def describe(method: str, path: str, form: Any, opened: Any) -> tuple[str, str, 
         return app, "calendar_entered", {**properties, "_once": properties["view"]}
     event, key = SHOWN[event]
     return app, event, {**properties, "_once": properties[key]}
+
+
+def _quick_create(choice: str, kind: str) -> tuple[str, str, dict] | None:
+    """A choice made in the quick-create popover. A double click counts once."""
+
+    if choice not in QUICK_CHOICES or kind not in QUICK_KINDS:
+        return None
+    once = f"{choice}:{kind}"
+    return (
+        "calendar",
+        "quick_create_used",
+        {"choice": choice, "kind": kind, "_once": once, "_window": QUICK_WINDOW},
+    )
 
 
 def inject(response: Any, request: Any) -> None:

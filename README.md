@@ -17,6 +17,7 @@ person's own folders and rules.
 | `calendar_entered` (the view Calendar opens to) | `view` |
 | `calendar_window_loaded` | `months_from_now` |
 | `event_created` | `guests`, `external_guests`, `recurring`, `alerts`, `video`, `has_location`, `all_day`, `draft`, `sends_invites`, `duration` (15m, 30m, 45m, 1h, 90m, 2h, shorter, longer, all_day), `titled`, `has_description`, `privacy`, `free` |
+| `quick_create_used` (a choice in the quick-create popover) | `choice` (create, more), `kind` (event, time_off) |
 | `event_edited` | `scope` (all, this, following), and the same shape, or `changed`: the names of the fields an edit changed |
 | `event_deleted` | `scope`, `count` |
 | `event_searched` | `has_text`, `has_filters` |
@@ -49,7 +50,7 @@ it counts new mail read, not every look at a conversation.
 | `mail_list_viewed` | `folder` (a standard role, or `folder` for the person's own), `filter`, `tab`, `all_inboxes`, `more` |
 | `conversation_read` | `messages` |
 | `mail_searched` | `where` (palette, mailbox), `all_accounts`, `filters` (names only) |
-| `mail_sent` | `kind` (new, reply, forward, draft), `recipients`, `external`, `cc`, `bcc`, `attachments`, `scheduled`, `undo_send`, `reminder` |
+| `mail_sent` | `kind` (new, reply, forward; a sent draft is looked up after the response, and stays `draft` if its queue row is not found), `recipients`, `external`, `cc`, `bcc`, `attachments`, `scheduled`, `undo_send`, `reminder` |
 | `mail_acted` | `action` (archive, trash, snooze, star, pin, read, unread, move, ...), `count`, `via` |
 | `action_undone`, `list_cleared` (`action`), `unsubscribed`, `reaction_sent` | |
 | `reply_reminder_set`, `reply_reminder_cancelled`, `scheduled_mail_changed` (`action`) | |
@@ -59,6 +60,14 @@ it counts new mail read, not every look at a conversation.
 | `attachments_zipped`, `drive_files_attached` (`count`), `attachment_previewed` | |
 
 Saving a draft is not logged; sending one is.
+
+## Failed calls
+
+Every row keeps `ok` and `status_code`, so a logged action that failed shows as itself with
+`ok = 0`. A Mail or Calendar call that fails and is logged as nothing else writes a
+`request_failed` row instead, in the app it belongs to, with `method`: the API method's dotted
+name, such as `mail.api.mail.get_thread`, never its arguments. A lapsed session (401) is left
+out, and the same failure counts once per person in 5 minutes.
 
 ## Moves inside the app
 
@@ -72,6 +81,14 @@ the script.
 The first view someone lands on after coming into Calendar is logged as `calendar_entered`
 instead. Calendar opens to the view the person last used, so this shows the view each
 person has settled on.
+
+The same script reports what people do in Calendar's quick-create popover to
+`suite_usage.pages.quick_create`: Create (or Enter in the title) is `create`, More options
+is `more`. More options makes no request of its own, and Create sends the same request as
+the full form, so the server can not tell them apart. The script finds the popover by its
+More options icon (`lucide-sliders-horizontal`) and tells time off from an event by the
+guests icon (`lucide-users`), which time off hides. If Suite changes that markup, these rows
+stop and nothing else breaks. A double click counts once.
 
 Still not seen: the Today button or date picker, abandoned forms and drafts, reading time,
 and notification taps.

@@ -1,8 +1,9 @@
 import json
 
-from frappe.tests import UnitTestCase
+import frappe
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
-from suite_usage.mail import describe, role_of
+from suite_usage.mail import describe, draft_kind, role_of
 
 ME = "maya@example.com"
 MAIL = "/api/method/suite.mail.api.mail"
@@ -113,3 +114,45 @@ class TestDescribe(UnitTestCase):
         ):
             with self.subTest(path):
                 self.assertIsNone(describe(method, path, {}, ME))
+
+
+class TestDraftKind(IntegrationTestCase):
+    def queued(self, draft_id: str, message_id: str, draft: bool, **link: str) -> None:
+        frappe.get_doc(
+            {
+                "doctype": "Mail Queue",
+                "name": frappe.generate_hash(length=12),
+                "account": "acct-drafts",
+                "id": draft_id,
+                "message_id": message_id,
+                "save_as_draft": int(draft),
+                **link,
+            }
+        ).db_insert()
+
+    def test_a_sent_draft_is_told_apart_as_new_mail_a_reply_or_a_forward(self) -> None:
+        self.queued("d-reply", "m-reply", draft=True, in_reply_to="original@x")
+        self.queued("d-reply", "m-reply", draft=False, in_reply_to="original@x")
+        self.queued("d-forward-1", "m-forward", draft=True, forwarded_from_id="M9")
+        self.queued("d-forward-2", "m-forward", draft=False)
+        self.queued("d-new", "m-new", draft=True)
+        self.queued("d-new", "m-new", draft=False)
+
+        for draft_id, kind in (
+            ("d-reply", "reply"),
+            ("d-forward-2", "forward"),
+            ("d-new", "new"),
+            ("gone", "draft"),
+        ):
+            with self.subTest(draft_id):
+                self.assertEqual(draft_kind("acct-drafts", draft_id), kind)
+
+    def test_sending_a_draft_finishes_its_row_with_the_kind(self) -> None:
+        self.queued("d-sent", "m-sent", draft=False, in_reply_to="original@x")
+        _, props = describe(
+            "POST",
+            f"{MAIL}.update_draft_mail",
+            {"submit": True, "account": "acct-drafts", "id": "d-sent"},
+            ME,
+        )
+        self.assertEqual(props.pop("_finish")(props)["kind"], "reply")

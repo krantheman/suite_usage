@@ -19,6 +19,8 @@ gone, so the lookup never slows the request.
 from collections.abc import Callable, Mapping
 from typing import Any
 
+import frappe
+
 from suite_usage.forms import as_dict, as_list, bucket, email, flag, guests, word
 
 Props = dict[str, Any]
@@ -173,7 +175,7 @@ def _sent(from_draft: bool) -> Callable[[Form, str], Described | None]:
             kind = "reply"
         else:
             kind = "new"
-        return "mail_sent", {
+        props: Props = {
             "kind": kind,
             "recipients": bucket(len(others)),
             "external": external,
@@ -184,8 +186,42 @@ def _sent(from_draft: bool) -> Callable[[Form, str], Described | None]:
             "undo_send": flag(form.get("undo_send")),
             "reminder": bool(form.get("remind_at")),
         }
+        if from_draft:
+            props["_finish"] = _draft_kind_finder(str(form.get("account") or ""), str(form.get("id") or ""))
+        return "mail_sent", props
 
     return read
+
+
+def draft_kind(account: str, draft_id: str) -> str:
+    """Whether a draft that was just sent began as new mail, a reply or a forward.
+
+    Sending a draft queues it with the reply it answers, and the queue row that first saved
+    a forward kept what it forwarded, under the same Message-ID. Answers "draft" when the
+    sent row cannot be found."""
+
+    sent = frappe.db.get_value(
+        "Mail Queue",
+        {"account": account, "id": draft_id, "save_as_draft": 0},
+        ["message_id", "in_reply_to"],
+        as_dict=True,
+        order_by="creation desc",
+    )
+    if not sent:
+        return "draft"
+    if sent.in_reply_to:
+        return "reply"
+    forwarded = sent.message_id and frappe.db.exists(
+        "Mail Queue", {"message_id": sent.message_id, "forwarded_from_id": ("is", "set")}
+    )
+    return "forward" if forwarded else "new"
+
+
+def _draft_kind_finder(account: str, draft_id: str) -> Callable[[Props], Props]:
+    def finish(props: Props) -> Props:
+        return {**props, "kind": draft_kind(account, draft_id)}
+
+    return finish
 
 
 def _acted(via: str, action: str | None = None, ids: str = "ids") -> Callable[[Form, str], Described | None]:
