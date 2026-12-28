@@ -20,11 +20,11 @@ gone, so the lookup never slows the request.
 
 from collections.abc import Callable, Mapping
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote
 
 import frappe
 
-from suite_usage.forms import as_dict, as_list, bucket, email, flag, guests, word
+from suite_usage.forms import as_dict, as_list, bucket, email, flag, guests, page_segments, word
 
 Props = dict[str, Any]
 Described = tuple[str, Props]
@@ -238,9 +238,7 @@ def _conversations_acted(form: Form, user: str) -> Described | None:
 def _open_in_all_inboxes() -> str | None:
     """The conversation open in All Inboxes on the page that sent this request, if any."""
 
-    request = getattr(frappe.local, "request", None)
-    referer = request.headers.get("Referer", "") if request else ""
-    match urlparse(referer).path.strip("/").split("/"):
+    match page_segments():
         case ["mail", "all", _, "account", _, thread]:
             return unquote(thread)
     return None

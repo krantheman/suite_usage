@@ -10,7 +10,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from suite_usage.forms import as_list, bucket, email, flag, guests, parsed
+from suite_usage.forms import as_list, bucket, email, flag, guests, page_segments, parsed
 
 Props = dict[str, Any]
 Described = tuple[str, Props]
@@ -22,6 +22,8 @@ FRAPPE_ACCOUNT = "/api/suite/account/frappe"
 PAGE_VIEWS = ("month", "week", "day", "agenda", "search", "profile")
 EVENT_MODULE = "suite.calendar.doctype.calendar_event.calendar_event"
 RSVP_ANSWERS = ("accepted", "tentative", "declined")
+# The Suite apps a new event's form can open in: Mail opens it for a date named in a mail.
+EVENT_SOURCES = ("calendar", "mail")
 LEAVE_ACTIONS = ("approve", "cancel", "delete")
 # What someone who is not signed in does on a public booking page.
 GUEST_EVENTS = frozenset(
@@ -103,7 +105,9 @@ def _window_loaded(form: Form, user: str) -> Described | None:
 
 
 def _event_created(form: Form, user: str) -> Described:
-    return "event_created", _event_shape(form, user)
+    app = page_segments()[0]
+    source = app if app in EVENT_SOURCES else "other" if app else "unknown"
+    return "event_created", {**_event_shape(form, user), "source": source}
 
 
 def _event_edited(scope: str) -> Callable[[Form, str], Described]:

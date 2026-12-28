@@ -1,9 +1,11 @@
 import json
 from datetime import UTC, datetime, timedelta
 
+import frappe
 from frappe.tests import UnitTestCase
 
 from suite_usage.calendar import describe
+from suite_usage.tests.test_mail import Page
 
 ME = "maya@example.com"
 EVENT = "/api/method/suite.calendar.doctype.calendar_event.calendar_event"
@@ -43,6 +45,7 @@ class TestDescribe(UnitTestCase):
             "has_description": True,
             "privacy": "private",
             "free": False,
+            "source": "unknown",
         }
         form_encoded = {
             key: json.dumps(value) if isinstance(value, dict | list) else value for key, value in body.items()
@@ -55,6 +58,21 @@ class TestDescribe(UnitTestCase):
                 self.assertEqual(event, "event_created")
                 self.assertEqual(props, expected)
                 self.assertNotIn("Salary", json.dumps(props))
+
+    def test_a_new_event_says_which_app_it_was_made_in_and_no_more_of_the_address(self) -> None:
+        pages = {
+            "https://suite.example.com/mail/account/a1/mailbox/inbox/thread-9?category=updates": "mail",
+            "https://suite.example.com/calendar/account/a1/week": "calendar",
+            "https://suite.example.com/maya@example.com/notes": "other",
+            "http://[broken": "unknown",
+        }
+        self.addCleanup(setattr, frappe.local, "request", getattr(frappe.local, "request", None))
+        for address, source in pages.items():
+            with self.subTest(address):
+                frappe.local.request = Page(address)
+                _event, props = describe("POST", f"{EVENT}.add_calendar_event", {"title": "Sync"}, ME)
+                self.assertEqual(props["source"], source)
+                self.assertNotRegex(json.dumps(props), "a1|thread-9|maya")
 
     def test_edits_and_deletes_say_which_occurrences_they_touched(self) -> None:
         cases = (

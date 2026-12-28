@@ -3,6 +3,9 @@
 import json
 import re
 from typing import Any
+from urllib.parse import urlparse
+
+import frappe
 
 WORD = re.compile(r"[a-z][a-z_-]{0,23}")
 
@@ -54,6 +57,18 @@ def word(value: Any) -> str:
 
     value = str(value or "").lower()
     return value if WORD.fullmatch(value) else "other"
+
+
+def page_segments() -> list[str]:
+    """The path of the page that sent this request, split at its slashes. It names accounts and
+    conversations, so a caller compares it or picks a known word from it, and never logs it."""
+
+    request = getattr(frappe.local, "request", None)
+    referer = request.headers.get("Referer", "") if request else ""
+    try:
+        return urlparse(referer).path.strip("/").split("/")
+    except ValueError:
+        return [""]
 
 
 def guests(addresses: list[str], own: str) -> tuple[list[str], bool]:
