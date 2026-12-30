@@ -6,6 +6,7 @@ site config to stop logging; `suite_usage_keep_days` (default 180) bounds how lo
 """
 
 import hashlib
+import json
 import re
 import sys
 from typing import Any
@@ -42,6 +43,10 @@ def after_request(response: Any, request: Any) -> None:
         return
     if row:
         request.after_response.add(lambda: _write(row))
+    try:
+        _queue_received_reactions(response, request)
+    except Exception:
+        frappe.logger("suite_usage").error("Could not read a conversation's reactions", exc_info=True)
 
 
 def _row(response: Any, request: Any) -> dict | None:
@@ -71,6 +76,10 @@ def _row(response: Any, request: Any) -> dict | None:
     if once is not None and not first_time(user, event, once, window):
         return None
 
+    return {**_event(request, status, user, app, event, properties), "_finish": finish}
+
+
+def _event(request: Any, status: int, user: str, app: str, event: str, properties: dict) -> dict:
     # db_insert skips the timestamps and owner that insert() would fill in.
     at = now_datetime()
     return {
@@ -86,8 +95,32 @@ def _row(response: Any, request: Any) -> dict | None:
         "ok": int(status < 400),
         "status_code": status,
         "properties": properties,
-        "_finish": finish,
     }
+
+
+def _queue_received_reactions(response: Any, request: Any) -> None:
+    """Queue a row for each reaction someone else left in a conversation this request read.
+
+    Nothing is asked of Suite when a reaction arrives, so it is counted when it first reaches the
+    person. The answer is parsed after the response has gone, and only when it holds a reaction."""
+
+    if frappe.conf.get("suite_usage_disabled") or response is None or response.status_code != 200:
+        return
+    if not mail.reads_conversation(request.path):
+        return
+    user = frappe.session.user
+    answer = response.get_data()
+    if user == "Guest" or b'"reactions"' not in answer:
+        return
+    event = _event(request, 200, user, "mail", "reaction_received", {})
+    request.after_response.add(lambda: _write_received_reactions(event, answer))
+
+
+def _write_received_reactions(event: dict, answer: bytes) -> None:
+    user = event["user"]
+    for key, properties in mail.received_reactions(json.loads(answer), user):
+        if first_time(user, event["event"], key, KEEP_DAYS * 24 * 60 * 60):
+            _write({**event, "properties": properties})
 
 
 def _describe(method: str, path: str, form: Any, user: str) -> tuple[str, str, dict] | None:

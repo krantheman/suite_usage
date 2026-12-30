@@ -55,11 +55,17 @@ sent it (the request's `Referer`) is logged as `conversation_read` with `all_inb
 | `mail_sent` | `kind` (new, reply, forward; a sent draft is looked up after the response, and stays `draft` if its queue row is not found), `recipients`, `external`, `cc`, `bcc`, `attachments`, `scheduled`, `undo_send`, `reminder` |
 | `mail_acted` | `action` (archive, trash, snooze, star, pin, read, unread, move, ...), `count`, `via` |
 | `action_undone`, `list_cleared` (`action`), `unsubscribed`, `reaction_sent` | |
+| `reaction_received` | `external` (sent from outside the person's domain) |
 | `reply_reminder_set`, `reply_reminder_cancelled`, `scheduled_mail_changed` (`action`) | |
 | `senders_screened` | `verdict`, `count` |
 | `folder_created`, `folder_edited`, `folder_deleted`, `rule_created`, `rule_edited`, `rule_deleted`, `signature_set` | |
 | `import_export_started` | `kind`, `direction`, `format` |
 | `attachments_zipped`, `drive_files_attached` (`count`), `attachment_previewed` | |
+
+A reaction makes no request when it arrives, so `reaction_received` is logged when a
+conversation holding it is first read, prefetched or opened. It counts once per person, message,
+sender and emoji for as long as rows are kept (Redis holds only a hash of those), and may be older
+than the row. A reaction sent from another of the person's own addresses counts as received.
 
 Saving a draft is not logged; sending one is.
 

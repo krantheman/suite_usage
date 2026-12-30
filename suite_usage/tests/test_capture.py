@@ -1,4 +1,6 @@
+import json
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 import frappe
 import suite.mail.api.mail  # noqa: F401  (loaded, as Frappe has by the time a call fails)
@@ -78,6 +80,32 @@ class TestCapture(IntegrationTestCase):
 
         frappe.local.form_dict.mailbox = "sent"
         self.assertIsNotNone(_row(Response(), listed))
+
+    def test_each_reaction_someone_else_left_counts_once_and_keeps_none_of_its_details(self) -> None:
+        frappe.cache.delete_keys("suite_usage:")  # nosemgrep: frappe-cache-breaks-multitenancy
+        frappe.db.delete("Usage Event", {"event": "reaction_received"})
+        frappe.set_user("test@example.com")
+
+        def reaction(emoji: str, sender: str) -> dict:
+            return {"emoji": emoji, "from_name": "Maya", "from_email": sender}
+
+        def read(*reactions: dict) -> list[str]:
+            index = [{"id": "m1", "reactions": list(reactions)}, {"id": "m2"}]
+            answer = Page(json.dumps({"message": {"subject": "Pay", "index": index}}))
+            request = Request("POST", "/api/method/suite.mail.api.mail.open_conversation")
+            after_request(answer, request)
+            for write in request.after_response.functions:
+                write()
+            rows = frappe.get_all("Usage Event", {"event": "reaction_received"}, pluck="properties")
+            return sorted((json.loads(row) for row in rows), key=str)
+
+        first = [reaction("👍", "maya@example.com"), reaction("🎉", "test@example.com")]
+        with patch.object(frappe.db, "commit"):
+            self.assertEqual(read(), [])
+            self.assertEqual(read(*first), [{"external": False}])
+            self.assertEqual(read(*first), [{"external": False}])
+            later = read(*first, reaction("👍", "sam@gmail.com"))
+        self.assertEqual(later, [{"external": False}, {"external": True}])
 
     def test_a_failed_call_nothing_else_logs_is_named_by_its_method_once_a_window(self) -> None:
         frappe.cache.delete_keys("suite_usage:")  # nosemgrep: frappe-cache-breaks-multitenancy

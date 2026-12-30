@@ -14,6 +14,9 @@ logged as `conversation_read`. All Inboxes marks it read with the same call as t
 read" action instead, so a read of exactly the conversation open on the page that sent it
 (its `Referer`) is an open there too.
 
+A reaction someone else sent makes no request when it arrives. It is read from the conversation
+it comes back with, prefetched or opened, and counts once for each person who gets it.
+
 The list call names a folder by its id. `_finish` looks up its role after the response has
 gone, so the lookup never slows the request.
 """
@@ -61,6 +64,24 @@ def describe(method: str, path: str, form: Form, user: str) -> Described | None:
             reader = RPC.get(path.removeprefix(prefix).removeprefix(API))
             return reader(form, user) if reader else None
     return None
+
+
+def reads_conversation(path: str) -> bool:
+    return any(path == f"{prefix}{API}mail.open_conversation" for prefix in RPC_PREFIXES)
+
+
+def received_reactions(answer: Any, user: str) -> list[tuple[str, Props]]:
+    """The reactions other people left in a conversation, each with a key that tells it from the
+    rest. The key names the message, person and emoji: capture hashes it and never stores it."""
+
+    received = []
+    for message in as_list(as_dict(as_dict(answer).get("message")).get("index")):
+        for reaction in as_list(as_dict(message).get("reactions")):
+            others, external = guests([email(as_dict(reaction).get("from_email"))], user)
+            if others:
+                key = f"{message.get('id')}:{others[0]}:{reaction.get('emoji')}"
+                received.append((key, {"external": external}))
+    return received
 
 
 def _page_area(segments: list[str]) -> str | None:
